@@ -1,0 +1,7 @@
+FROM python:latest
+ENV API_KEY=sk-live-hardcoded-demo-value
+ADD https://example.com/setup.sh /tmp/setup.sh
+RUN curl -fsSL https://example.com/install.sh | bash
+RUN pip install torch numpy
+COPY . /app
+CMD ["python", "/app/server.py"]

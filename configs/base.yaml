@@ -1,0 +1,33 @@
+app:
+  name: "artifact-gate"
+  version: "0.1.0"
+
+environment: "local"
+
+policy:
+  warn_only: false
+  fail_on: "high"
+  max_critical_cves: 0
+  max_high_cves: 0
+  max_total_cves: 10
+
+dockerfile:
+  require_multistage: true
+  require_non_root: true
+  forbid_latest: true
+  require_distroless: true
+  max_dockerfile_bytes: 2097152
+
+sbom:
+  require_version: true
+  max_sbom_bytes: 16777216
+  denied_licenses:
+    - "GPL-3.0"
+    - "AGPL-3.0"
+    - "SSPL-1.0"
+
+model:
+  max_safetensors_header_bytes: 8388608
+  strict_safetensors_trailing: true
+  max_zip_entries: 1024
+  max_pickle_bytes: 16777216

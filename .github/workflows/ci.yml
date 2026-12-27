@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-and-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Z3 CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends z3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run unit & proptest PBT suite
+        run: cargo test --workspace
+
+      - name: Build release binary & run smoke/demo/Z3 verification
+        run: |
+          cargo build --release --locked --bin artifact-gate
+          ./target/release/artifact-gate --smoke-test
+          ./target/release/artifact-gate --where ci --print-config
+          ./target/release/artifact-gate --demo
+          ./target/release/artifact-gate verify-contracts
+
+      - name: Run Python differential equivalence oracle
+        run: |
+          python3 -m pip install pytest
+          PYTHONPATH=. pytest benchmarks/test_differential.py -v
+
+  docker-distroless:
+    needs: [rust-and-contracts]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build distroless non-root image
+        run: docker build -f docker/Dockerfile -t artifact-gate:ci .
+
+      - name: Verify distroless container runtime
+        run: |
+          docker run --rm artifact-gate:ci --smoke-test
+          docker run --rm artifact-gate:ci --where ci --print-config

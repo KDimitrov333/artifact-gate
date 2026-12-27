@@ -1,0 +1,5 @@
+dockerfile:
+  require_multistage: false
+  require_distroless: false
+model:
+  strict_safetensors_trailing: true

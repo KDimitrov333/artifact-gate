@@ -1,0 +1,11 @@
+policy:
+  warn_only: false
+  fail_on: "medium"
+  max_critical_cves: 0
+  max_high_cves: 0
+  max_total_cves: 0
+dockerfile:
+  require_multistage: true
+  require_non_root: true
+  forbid_latest: true
+  require_distroless: true

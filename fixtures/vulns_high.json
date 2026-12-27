@@ -1,0 +1,14 @@
+{
+  "vulnerabilities": [
+    {
+      "id": "CVE-2026-1001",
+      "severity": "critical",
+      "package": "openssl"
+    },
+    {
+      "id": "CVE-2026-1002",
+      "severity": "high",
+      "package": "urllib3"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+[package]
+name = "artifact-gate-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "artifact-gate"
+path = "src/main.rs"
+
+[dependencies]
+artifact-gate-core = { path = "../artifact-gate-core" }
+clap.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tempfile.workspace = true

@@ -1,0 +1,4 @@
+environment: "ci"
+policy:
+  warn_only: false
+  fail_on: "high"

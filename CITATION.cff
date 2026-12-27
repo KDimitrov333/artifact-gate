@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this software in academic or technical work, please cite it as below."
+authors:
+  - family-names: Dimitrov
+    given-names: Kaloyan
+    affiliation: "ILLC, University of Amsterdam"
+title: "artifact-gate: Safe Rust Supply-Chain Policy Gate for Containers, SBOMs, and ML Artifacts"
+version: 0.1.0
+date-released: 2026-12-26
+url: "https://github.com/KDimitrov333/artifact-gate"
+license: MIT
+keywords:
+  - "devsecops"
+  - "supply-chain-security"
+  - "sbom"
+  - "cyclonedx"
+  - "spdx"
+  - "safetensors"
+  - "mlops"
+  - "rust"
+  - "z3"

@@ -1,0 +1,22 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "components": [
+    {
+      "name": "numpy",
+      "version": "2.1.3",
+      "licenses": [{ "license": { "id": "BSD-3-Clause" } }]
+    },
+    {
+      "name": "pydantic",
+      "version": "2.10.1",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "name": "uvicorn",
+      "version": "0.32.1",
+      "licenses": [{ "license": { "id": "BSD-3-Clause" } }]
+    }
+  ],
+  "vulnerabilities": []
+}

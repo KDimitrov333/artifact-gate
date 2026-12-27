@@ -1,0 +1,17 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "ml-service-sbom",
+  "packages": [
+    {
+      "name": "torch",
+      "versionInfo": "2.6.0",
+      "licenseConcluded": "BSD-3-Clause"
+    },
+    {
+      "name": "safetensors",
+      "versionInfo": "0.5.2",
+      "licenseConcluded": "Apache-2.0"
+    }
+  ]
+}

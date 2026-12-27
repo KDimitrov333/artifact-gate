@@ -1,0 +1,29 @@
+# Drop-in GitLab CI supply-chain gate example using artifact-gate.
+stages:
+  - verify
+
+supply_chain_policy_gate:
+  stage: verify
+  image:
+    name: ghcr.io/kdimitrov333/artifact-gate:latest
+    entrypoint: [""]
+  script:
+    - >
+      artifact-gate --where ci scan
+      --dockerfile Dockerfile
+      --sbom sbom.cdx.json
+      --model model.safetensors
+      --format sarif
+      --output artifact-gate.sarif.json
+    - >
+      artifact-gate --where ci scan
+      --dockerfile Dockerfile
+      --sbom sbom.cdx.json
+      --model model.safetensors
+      --format prometheus
+      --output artifact-gate.prom
+  artifacts:
+    when: always
+    paths:
+      - artifact-gate.sarif.json
+      - artifact-gate.prom

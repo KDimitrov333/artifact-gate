@@ -1,0 +1,7 @@
+{
+  "os": "Linux-7.3.9-76070309-generic-x86_64-with-glibc2.39",
+  "machine": "x86_64",
+  "python": "3.12.3",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "cpu_count": "28"
+}

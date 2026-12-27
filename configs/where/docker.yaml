@@ -1,0 +1,4 @@
+environment: "docker"
+policy:
+  warn_only: false
+  fail_on: "high"
