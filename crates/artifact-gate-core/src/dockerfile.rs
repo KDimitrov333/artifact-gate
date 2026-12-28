@@ -24,9 +24,14 @@ fn secret_key_re() -> &'static Regex {
 fn pipe_shell_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(curl|wget)\b[^|;\n]*\|\s*(sh|bash|zsh|ash)\b")
+        Regex::new(r"(?i)\b(curl|wget)\b[^|;\n]*\|\s*(?:(?:/usr)?/bin/)?(?:env\s+)?(?:(?:/usr)?/bin/)?(sh|bash|zsh|ash)\b")
             .expect("valid static pipe shell regex")
     })
+}
+
+fn shell_sep_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"&&|\|\||;").expect("valid static shell separator regex"))
 }
 
 fn pip_install_re() -> &'static Regex {
@@ -118,18 +123,25 @@ pub fn scan_dockerfile(
                     }
                 }
                 "ADD" => {
-                    let first_src = rest.split_whitespace().next().unwrap_or("");
-                    if first_src.starts_with("http://") || first_src.starts_with("https://") {
-                        findings.push(Finding {
-                            rule_id: "DOCKER-006".to_string(),
-                            category: "dockerfile".to_string(),
-                            severity: Severity::High,
-                            message: format!(
-                                "Remote URL in ADD instruction ('{first_src}'); prefer verified checksum downloads"
-                            ),
-                            artifact: artifact_name.to_string(),
-                            line: Some(*line),
-                        });
+                    let operands: Vec<&str> = rest
+                        .split_whitespace()
+                        .skip_while(|tok| tok.starts_with("--"))
+                        .collect();
+                    if operands.len() >= 2 {
+                        for src in &operands[..operands.len() - 1] {
+                            if is_remote_url(src) {
+                                findings.push(Finding {
+                                    rule_id: "DOCKER-006".to_string(),
+                                    category: "dockerfile".to_string(),
+                                    severity: Severity::High,
+                                    message: format!(
+                                        "Remote URL in ADD instruction ('{src}'); prefer verified checksum downloads"
+                                    ),
+                                    artifact: artifact_name.to_string(),
+                                    line: Some(*line),
+                                });
+                            }
+                        }
                     }
                 }
                 "RUN" => {
@@ -144,7 +156,10 @@ pub fn scan_dockerfile(
                             line: Some(*line),
                         });
                     }
-                    if pip_install_re().is_match(rest) && !rest.contains("--no-cache-dir") {
+                    let has_uncached_pip = shell_sep_re().split(rest).any(|seg| {
+                        pip_install_re().is_match(seg) && !seg.contains("--no-cache-dir")
+                    });
+                    if has_uncached_pip {
                         findings.push(Finding {
                             rule_id: "DOCKER-007".to_string(),
                             category: "dockerfile".to_string(),
@@ -316,6 +331,14 @@ fn is_implicit_nonroot(image: &str) -> bool {
     without_digest.starts_with("gcr.io/distroless/") && without_digest.ends_with(":nonroot")
 }
 
+fn is_remote_url(src: &str) -> bool {
+    src.get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+        || src
+            .get(..8)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+}
+
 fn is_minimal_base(image: &str) -> bool {
     let lower = image.to_ascii_lowercase();
     let without_digest = lower.split('@').next().unwrap_or(&lower);
@@ -326,7 +349,8 @@ fn is_minimal_base(image: &str) -> bool {
         || repo.starts_with("cgr.dev/chainguard/")
         || repo == "alpine"
         || repo == "docker.io/library/alpine"
-        || repo.starts_with("python") && without_digest.contains("alpine")
+        || ((repo == "python" || repo == "docker.io/library/python")
+            && without_digest.contains("alpine"))
 }
 
 fn is_root_user(user: &str) -> bool {
@@ -341,7 +365,11 @@ fn is_root_user(user: &str) -> bool {
 fn extract_kv_pairs(rest: &str) -> Vec<(String, String)> {
     let mut pairs = Vec::new();
     let trimmed = rest.trim();
-    if trimmed.contains('=') {
+    if trimmed
+        .split_whitespace()
+        .next()
+        .is_some_and(|tok| tok.contains('='))
+    {
         for tok in trimmed.split_whitespace() {
             if let Some((k, v)) = tok.split_once('=') {
                 pairs.push((
@@ -432,5 +460,153 @@ RUN pip install \\\n\
 FROM gcr.io/distroless/python3-debian12:nonroot\n";
         let findings = scan_dockerfile(df, "Dockerfile", &default_cfg()).expect("scan ok");
         assert!(findings.is_empty(), "unexpected findings: {findings:?}");
+    }
+
+    #[test]
+    fn add_remote_detects_flags_multiple_sources_and_uppercase_scheme() {
+        let flagged_cases = [
+            "FROM alpine:3.20 AS b\nADD --chown=nonroot:nonroot https://example.com/a.tar.gz /tmp/\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nADD --chmod=755 --link local.txt https://example.com/b.sh /tmp/\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nADD HTTPS://example.com/c.sh /tmp/\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nADD HTTP://example.com/d.sh /tmp/\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+        ];
+        for df in flagged_cases {
+            let findings = scan_dockerfile(df, "Dockerfile", &default_cfg()).expect("scan ok");
+            assert!(
+                findings.iter().any(|f| f.rule_id == "DOCKER-006"),
+                "expected DOCKER-006 for:\n{df}\ngot: {findings:?}"
+            );
+        }
+
+        let clean_cases = [
+            "FROM alpine:3.20 AS b\nADD --chown=nonroot:nonroot local.txt /tmp/\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nADD local.txt /tmp/https://not-a-source\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+        ];
+        for df in clean_cases {
+            let findings = scan_dockerfile(df, "Dockerfile", &default_cfg()).expect("scan ok");
+            assert!(
+                findings.is_empty(),
+                "expected no findings for:\n{df}\ngot: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pipe_shell_detects_absolute_paths_and_env_prefix() {
+        let flagged_cases = [
+            "FROM alpine:3.20 AS b\nRUN curl -fsSL https://example.com/i.sh | /bin/sh\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nRUN curl -fsSL https://example.com/i.sh | /usr/bin/bash\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nRUN wget -qO- https://example.com/i.sh | /usr/bin/env bash\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nRUN wget -qO- https://example.com/i.sh | env zsh\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nRUN curl -fsSL https://example.com/i.sh | /bin/env ash\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+        ];
+        for df in flagged_cases {
+            let findings = scan_dockerfile(df, "Dockerfile", &default_cfg()).expect("scan ok");
+            assert!(
+                findings.iter().any(|f| f.rule_id == "DOCKER-006"),
+                "expected DOCKER-006 for:\n{df}\ngot: {findings:?}"
+            );
+        }
+
+        let clean_df = "\
+FROM alpine:3.20 AS b\n\
+RUN curl -fsSL https://example.com/data.bin | sha256sum\n\
+FROM gcr.io/distroless/cc-debian12:nonroot\n";
+        let findings = scan_dockerfile(clean_df, "Dockerfile", &default_cfg()).expect("scan ok");
+        assert!(findings.is_empty(), "unexpected findings: {findings:?}");
+    }
+
+    #[test]
+    fn chained_pip_install_checks_each_segment_independently() {
+        let flagged_cases = [
+            "FROM python:3.12-slim AS b\nRUN pip install --no-cache-dir a && pip install b\nFROM gcr.io/distroless/python3-debian12:nonroot\n",
+            "FROM python:3.12-slim AS b\nRUN pip install --no-cache-dir a || pip install b\nFROM gcr.io/distroless/python3-debian12:nonroot\n",
+            "FROM python:3.12-slim AS b\nRUN pip install --no-cache-dir a; python3 -m pip install b\nFROM gcr.io/distroless/python3-debian12:nonroot\n",
+            "FROM python:3.12-slim AS b\nRUN pip install a && pip install b\nFROM gcr.io/distroless/python3-debian12:nonroot\n",
+        ];
+        for df in flagged_cases {
+            let findings = scan_dockerfile(df, "Dockerfile", &default_cfg()).expect("scan ok");
+            let count = findings
+                .iter()
+                .filter(|f| f.rule_id == "DOCKER-007")
+                .count();
+            assert_eq!(
+                count, 1,
+                "expected exactly 1 DOCKER-007 for:\n{df}\ngot: {findings:?}"
+            );
+        }
+
+        let clean_cases = [
+            "FROM python:3.12-slim AS b\nRUN pip install --no-cache-dir a && pip install --no-cache-dir b\nFROM gcr.io/distroless/python3-debian12:nonroot\n",
+            "FROM python:3.12-slim AS b\nRUN pip install \\\n    --no-cache-dir \\\n    numpy\nFROM gcr.io/distroless/python3-debian12:nonroot\n",
+        ];
+        for df in clean_cases {
+            let findings = scan_dockerfile(df, "Dockerfile", &default_cfg()).expect("scan ok");
+            assert!(
+                findings.is_empty(),
+                "expected no findings for:\n{df}\ngot: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn minimal_base_rejects_spoofed_python_registries() {
+        let flagged_cases = [
+            "FROM alpine:3.20 AS b\nFROM python.evil.io/app:alpine\nUSER 1000\n",
+            "FROM alpine:3.20 AS b\nFROM python.evil.io/foo:3.12-alpine\nUSER 1000\n",
+            "FROM alpine:3.20 AS b\nFROM python-evil:alpine\nUSER 1000\n",
+        ];
+        for df in flagged_cases {
+            let findings = scan_dockerfile(df, "Dockerfile", &default_cfg()).expect("scan ok");
+            assert!(
+                findings.iter().any(|f| f.rule_id == "DOCKER-004"),
+                "expected DOCKER-004 for:\n{df}\ngot: {findings:?}"
+            );
+        }
+
+        let clean_cases = [
+            "FROM alpine:3.20 AS b\nFROM python:3.12-alpine\nUSER 1000\n",
+            "FROM alpine:3.20 AS b\nFROM docker.io/library/python:3.12-alpine3.20\nUSER 1000\n",
+            "FROM alpine:3.20 AS b\nFROM python:3.12-alpine@sha256:deadbeef\nUSER 1000\n",
+        ];
+        for df in clean_cases {
+            let findings = scan_dockerfile(df, "Dockerfile", &default_cfg()).expect("scan ok");
+            assert!(
+                findings.is_empty(),
+                "expected no findings for:\n{df}\ngot: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn env_legacy_values_containing_equals_still_trigger_docker_005() {
+        let flagged_cases = [
+            "FROM alpine:3.20 AS b\nENV API_KEY sk_live_abc==\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nENV DB_PASSWORD postgres://u:p@host/db?sslmode=require\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nENV PASSWORD my=secret\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nENV FOO=bar API_KEY=secret\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nENV API_KEY=\"sk_live_abc==\"\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nARG API_KEY sk_live_abc==\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+        ];
+        for df in flagged_cases {
+            let findings = scan_dockerfile(df, "Dockerfile", &default_cfg()).expect("scan ok");
+            assert!(
+                findings.iter().any(|f| f.rule_id == "DOCKER-005"),
+                "expected DOCKER-005 for:\n{df}\ngot: {findings:?}"
+            );
+        }
+
+        let clean_cases = [
+            "FROM alpine:3.20 AS b\nENV API_KEY=$SECRET_REF\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nENV API_KEY changeme\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+            "FROM alpine:3.20 AS b\nENV API_KEY $SECRET_REF\nFROM gcr.io/distroless/cc-debian12:nonroot\n",
+        ];
+        for df in clean_cases {
+            let findings = scan_dockerfile(df, "Dockerfile", &default_cfg()).expect("scan ok");
+            assert!(
+                findings.is_empty(),
+                "expected no findings for:\n{df}\ngot: {findings:?}"
+            );
+        }
     }
 }

@@ -1,9 +1,10 @@
 use artifact_gate_core::config::AppConfig;
 use artifact_gate_core::contracts::policy_theorems;
 use artifact_gate_core::model_artifact::{build_synthetic_safetensors, build_synthetic_stored_zip};
+use artifact_gate_core::models::DiffReport;
 use artifact_gate_core::report::{to_prometheus, to_sarif_json, to_text_summary};
 use artifact_gate_core::sbom::{diff_sboms, parse_sbom_json_bounded};
-use artifact_gate_core::{run_scan, ScanInputs};
+use artifact_gate_core::{read_to_string_bounded, run_scan, ScanInputs};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::fs;
 use std::io::Write;
@@ -189,35 +190,13 @@ fn main() {
             candidate,
             format,
         }) => {
-            let b_raw = match fs::read_to_string(&baseline) {
-                Ok(s) => s,
-                Err(err) => {
-                    eprintln!("error reading baseline: {err}");
+            let report = match load_diff_report(&baseline, &candidate, &cfg) {
+                Ok(r) => r,
+                Err(msg) => {
+                    eprintln!("{msg}");
                     process::exit(1);
                 }
             };
-            let c_raw = match fs::read_to_string(&candidate) {
-                Ok(s) => s,
-                Err(err) => {
-                    eprintln!("error reading candidate: {err}");
-                    process::exit(1);
-                }
-            };
-            let base = match parse_sbom_json_bounded(&b_raw, cfg.sbom.max_sbom_bytes) {
-                Ok(s) => s,
-                Err(err) => {
-                    eprintln!("error parsing baseline: {err}");
-                    process::exit(1);
-                }
-            };
-            let cand = match parse_sbom_json_bounded(&c_raw, cfg.sbom.max_sbom_bytes) {
-                Ok(s) => s,
-                Err(err) => {
-                    eprintln!("error parsing candidate: {err}");
-                    process::exit(1);
-                }
-            };
-            let report = diff_sboms(&base, &cand, &cfg.policy, env!("CARGO_PKG_VERSION"));
             match format {
                 OutputFormat::Json | OutputFormat::Sarif => {
                     println!(
@@ -260,6 +239,27 @@ fn main() {
             process::exit(1);
         }
     }
+}
+
+fn load_diff_report(
+    baseline: &Path,
+    candidate: &Path,
+    cfg: &AppConfig,
+) -> Result<DiffReport, String> {
+    let b_raw = read_to_string_bounded(baseline, cfg.sbom.max_sbom_bytes, "baseline")
+        .map_err(|err| format!("error reading baseline: {err}"))?;
+    let c_raw = read_to_string_bounded(candidate, cfg.sbom.max_sbom_bytes, "candidate")
+        .map_err(|err| format!("error reading candidate: {err}"))?;
+    let base = parse_sbom_json_bounded(&b_raw, cfg.sbom.max_sbom_bytes)
+        .map_err(|err| format!("error parsing baseline: {err}"))?;
+    let cand = parse_sbom_json_bounded(&c_raw, cfg.sbom.max_sbom_bytes)
+        .map_err(|err| format!("error parsing candidate: {err}"))?;
+    Ok(diff_sboms(
+        &base,
+        &cand,
+        &cfg.policy,
+        env!("CARGO_PKG_VERSION"),
+    ))
 }
 
 fn run_smoke_test(cfg: &AppConfig) -> Result<f64, String> {
@@ -477,4 +477,84 @@ fn run_z3(smt2: &str) -> Result<String, String> {
         ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use tempfile::NamedTempFile;
+
+    fn write_temp(contents: &[u8]) -> NamedTempFile {
+        let mut f = NamedTempFile::new().expect("create temp file");
+        f.write_all(contents).expect("write temp file");
+        f.flush().expect("flush temp file");
+        f
+    }
+
+    #[test]
+    fn diff_rejects_oversized_baseline_and_candidate_before_parsing() {
+        let clean = br#"{"bomFormat":"CycloneDX","specVersion":"1.5","components":[],"vulnerabilities":[]}"#;
+        let small_file = write_temp(clean);
+        let oversized_file = write_temp(br#"{"bomFormat":"CycloneDX","specVersion":"1.5","components":[{"name":"extra-pkg","version":"1.0.0"}],"vulnerabilities":[]}"#);
+
+        let mut cfg = AppConfig::default();
+        cfg.sbom.max_sbom_bytes = clean.len() as u64;
+
+        let base_err = load_diff_report(oversized_file.path(), small_file.path(), &cfg)
+            .expect_err("oversized baseline must be rejected");
+        assert!(
+            base_err.starts_with("error reading baseline:")
+                && base_err.contains("Input size limit exceeded for baseline:"),
+            "unexpected baseline error: {base_err}"
+        );
+
+        let cand_err = load_diff_report(small_file.path(), oversized_file.path(), &cfg)
+            .expect_err("oversized candidate must be rejected");
+        assert!(
+            cand_err.starts_with("error reading candidate:")
+                && cand_err.contains("Input size limit exceeded for candidate:"),
+            "unexpected candidate error: {cand_err}"
+        );
+    }
+
+    #[test]
+    fn diff_preserves_normal_pass_and_fail_reports_within_limit() {
+        let base_json = br#"{"bomFormat":"CycloneDX","specVersion":"1.5","components":[],"vulnerabilities":[]}"#;
+        let cand_json = br#"{"bomFormat":"CycloneDX","specVersion":"1.5","components":[],"vulnerabilities":[{"id":"CVE-2026-0001","ratings":[{"severity":"high"}]}]}"#;
+        let base_file = write_temp(base_json);
+        let cand_file = write_temp(cand_json);
+
+        let mut cfg = AppConfig::default();
+        cfg.sbom.max_sbom_bytes = base_json.len() as u64;
+
+        let pass_report = load_diff_report(base_file.path(), base_file.path(), &cfg)
+            .expect("exact-limit clean diff should pass");
+        assert_eq!(pass_report.exit_code, 0);
+        assert!(pass_report.added_cves.is_empty());
+
+        cfg.sbom.max_sbom_bytes = cand_json.len() as u64;
+        let fail_report = load_diff_report(base_file.path(), cand_file.path(), &cfg)
+            .expect("diff within limit should return report");
+        assert_eq!(fail_report.exit_code, 2);
+        assert_eq!(fail_report.added_cves, vec!["CVE-2026-0001"]);
+        assert_eq!(fail_report.findings[0].rule_id, "SBOM-006");
+    }
+
+    #[test]
+    fn diff_preserves_io_error_diagnostic_for_missing_file() {
+        let clean = write_temp(
+            br#"{"bomFormat":"CycloneDX","specVersion":"1.5","components":[],"vulnerabilities":[]}"#,
+        );
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("does-not-exist.json");
+        let cfg = AppConfig::default();
+
+        let err =
+            load_diff_report(&missing, clean.path(), &cfg).expect_err("missing baseline must fail");
+        assert!(
+            err.starts_with("error reading baseline: I/O error at "),
+            "unexpected missing-file error: {err}"
+        );
+    }
 }
