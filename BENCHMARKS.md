@@ -1,6 +1,6 @@
 # Empirical Benchmarks & Differential Evaluation: `artifact-gate`
 
-**Author:** Kaloyan Dimitrov (ILLC, University of Amsterdam)  
+**Author:** Kaloyan Dimitrov  
 **Version:** `0.1.0`  
 **Raw Archives:** [benchmarks/results.json](benchmarks/results.json), [benchmarks/hw_manifest.json](benchmarks/hw_manifest.json)
 

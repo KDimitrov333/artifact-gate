@@ -3,7 +3,6 @@ message: "If you use this software in academic or technical work, please cite it
 authors:
   - family-names: Dimitrov
     given-names: Kaloyan
-    affiliation: "ILLC, University of Amsterdam"
 title: "artifact-gate: Safe Rust Supply-Chain Policy Gate for Containers, SBOMs, and ML Artifacts"
 version: 0.1.0
 date-released: 2026-12-26

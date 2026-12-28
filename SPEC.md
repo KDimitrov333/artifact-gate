@@ -1,6 +1,6 @@
 # `artifact-gate`: Formal Specification & Architecture Contract (`SPEC.md`)
 
-**Author:** Kaloyan Dimitrov (ILLC, University of Amsterdam)  
+**Author:** Kaloyan Dimitrov  
 **Version:** 0.1.0  
 **Language:** Safe Rust (`#![deny(unsafe_code)]`, edition 2021) + Python Differential Oracle (`benchmarks/`)  
 **License:** MIT

@@ -10,7 +10,7 @@
 
 `artifact-gate` validates **Dockerfiles**, **CycloneDX / SPDX SBOMs & CVEs**, and **ML model weights** (`.safetensors` bounds/overlap + static PyTorch `.pt`/Pickle RCE opcode scanning) in a single safe Rust binary (`#![deny(unsafe_code)]`) shipped as a non-root Distroless container. On a 500-component SBOM + Dockerfile + 512 KiB model workload, it runs in **`3.24 ms` `p95`** (`5.91 MB` Peak RSS) — **9.33× faster** and **2.61× lower RAM** than a Python 3.12 reference implementation, with **100% differential agreement** across 37 corpus cases and **4/4 Z3 anti-vacuity policy theorems** verified sound.
 
-Developed by **Kaloyan Dimitrov** (ILLC, University of Amsterdam).  
+Developed by **Kaloyan Dimitrov**.  
 Architecture spec: [SPEC.md](SPEC.md) | Benchmarks: [BENCHMARKS.md](BENCHMARKS.md) | ADR: [docs/adr/0001-architecture.md](docs/adr/0001-architecture.md)
 
 ---
@@ -117,7 +117,6 @@ Developed using AI-assisted coding workflows. System architecture, supply-chain 
   author = {Dimitrov, Kaloyan},
   title = {artifact-gate: Safe Rust Supply-Chain Policy Gate for Containers, SBOMs, and ML Artifacts},
   year = {2026},
-  institution = {Institute for Logic, Language and Computation, University of Amsterdam},
   url = {https://github.com/KDimitrov333/artifact-gate}
 }
 ```
